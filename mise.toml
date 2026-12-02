@@ -1,5 +1,5 @@
 [tools]
-"github:terror/just-lsp" = "0.12.0"
+"github:terror/just-lsp" = "0.13.0"
 "github:nushell/nushell" = "0.117.0"
 delta = "0.23.0"
 dprint = "0.66.0"
