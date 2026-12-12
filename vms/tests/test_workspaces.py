@@ -1,6 +1,7 @@
 """Real Git repositories in a temporary home. Linux also exercises /proc."""
 import contextlib
 import fcntl
+from functools import partial
 import io
 import json
 import os
@@ -10,13 +11,13 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 VMS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(VMS / "workspaces"))
 import scrubs
-from types import SimpleNamespace
 
 
 class ProcessTests(unittest.TestCase):
@@ -51,6 +52,14 @@ class WorkspacesTest(unittest.TestCase):
         self.enterContext(patch.object(scrubs.Workspaces, "free", return_value=32 * scrubs.GIB))
         if sys.platform != "linux":
             self.enterContext(patch.object(scrubs, "busy", return_value=None))
+        else:
+            # Limit this temporary home's proc inventory to fixture processes.
+            # Hosted runners can have unrelated, inaccessible same-uid jobs.
+            self.proc = self.home / "proc"
+            self.proc.mkdir()
+            (self.proc / "self").symlink_to("/proc/self")
+            (self.proc / str(os.getpid())).symlink_to("/proc/self")
+            self.enterContext(patch.object(scrubs, "busy", partial(scrubs.busy, proc=self.proc)))
         self.git("init", "-q")
         self.git("config", "user.name", "Fixture")
         self.git("config", "user.email", "fixture@example.invalid")
@@ -220,6 +229,7 @@ class WorkspacesTest(unittest.TestCase):
     def test_process_in_tree_and_open_file(self):
         child = subprocess.Popen(["sleep", "45"], cwd=self.tree)
         try:
+            (self.proc / str(child.pid)).symlink_to(f"/proc/{child.pid}")
             with self.assertRaisesRegex(scrubs.Refused, "active pid"):
                 self.m.remove(self.task)
         finally:
@@ -228,6 +238,7 @@ class WorkspacesTest(unittest.TestCase):
         with (self.tree / "log").open("w") as log:
             child = subprocess.Popen(["sleep", "45"], stdout=log)
             try:
+                (self.proc / str(child.pid)).symlink_to(f"/proc/{child.pid}")
                 with self.assertRaisesRegex(scrubs.Refused, "active pid"):
                     self.m.remove(self.task)
             finally:
