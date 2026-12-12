@@ -396,6 +396,15 @@ def probe-dirty-boundary [instance_name: string, lab_dir: string, label: string]
   pass-entry $label "Dirty space could not see clean-auth, gh, codex, or claude"
 }
 
+def probe-workspaces [instance_name: string, lab_dir: string, label: string] {
+  let probe = (open --raw (vms-dir | path join "tests" "test_workspaces_guest.sh"))
+  let result = (guest-run $instance_name $"cd (shell-quote $lab_dir) || exit 1\n($probe)")
+  if $result.exit_code != 0 {
+    return (fail-entry $label (summarize-command-failure $result "Managed workspace validation failed"))
+  }
+  pass-entry $label "Verified machine policy, timer, admission, private temp, active lease and teardown"
+}
+
 def probe-aube-runtime [instance_name: string, lab_dir: string, label: string] {
   let lab_dir_q = (shell-quote $lab_dir)
   let result = (guest-run $instance_name $"cd ($lab_dir_q) && XDG_CACHE_HOME=\"$HOME/.cache/scrubs-validation-xdg\" just probe-aube-runtime >/dev/null")
@@ -621,6 +630,7 @@ def main [
   }
 
   if $dirty_runtime_ready {
+    $results = ($results | append (probe-workspaces $instance_name $lab_dir "Managed workspaces"))
     $results = ($results | append (probe-dirty-boundary $instance_name $lab_dir "Dirty boundary smoke"))
     $results = ($results | append (probe-aube-runtime $instance_name $lab_dir "Aube-backed dirty runtime"))
     $results = ($results | append (probe-bun-runtime $instance_name $lab_dir "Persistent dirty Bun cache"))
@@ -666,6 +676,7 @@ def main [
   }
 
   if $dirty_runtime_ready {
+    $results = ($results | append (probe-workspaces $instance_name $lab_dir "Managed workspaces after re-bootstrap"))
     $results = ($results | append (probe-dirty-boundary $instance_name $lab_dir "Dirty boundary smoke after re-bootstrap"))
     $results = ($results | append (probe-aube-runtime $instance_name $lab_dir "Aube-backed dirty runtime after re-bootstrap"))
     $results = ($results | append (probe-bun-runtime $instance_name $lab_dir "Persistent dirty Bun cache after re-bootstrap"))

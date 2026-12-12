@@ -212,6 +212,22 @@ scrubs_rustup_home="${mise_root}/rustup-home"
 scrubs_rust_bootstrap_cargo_home="${mise_root}/rust-cargo-home"
 runtime_cache_root="/tmp/scrubs-dirty-runtime-cache/${current_user}"
 helper_closure_cache_root="/tmp/scrubs-helper-closure-cache/${current_user}"
+dirty_tmp=/tmp
+launch=(exec)
+# Check both the mise and local-node paths before resolving tools. The manager
+# is installed by NixOS on developer guests only. CI has a separate account.
+if [[ -f /etc/scrubs/workspaces.json && -n "$project_root" ]]; then
+  workspace="$(/run/current-system/sw/bin/scrubs work admit "$project_root")"
+  if [[ -n "$workspace" ]]; then
+    exec {lease}< "$workspace"
+    flock -sn "$lease" || die "workspace is being collected"
+    [[ -d "$workspace/tree" ]] || die "workspace expired"
+    # Keep the lease in this shell while bubblewrap closes inherited fds.
+    launch=()
+    runtime_cache_root="$workspace/runtime"
+    dirty_tmp="$workspace/dirty-tmp"
+  fi
+fi
 # Persist dirty package caches across synthetic-home/runtime-key changes.
 # The surrounding real home remains outside the dirty boundary.
 dirty_cache_root="${HOME}/.local/share/scrubs/dirty-cache"
@@ -478,7 +494,7 @@ for env_name in TERM COLORTERM NO_COLOR NODE_DISABLE_COLORS FORCE_COLOR; do
   fi
 done
 
-exec "${BWRAP_BIN}" \
+"${launch[@]}" "${BWRAP_BIN}" \
   --die-with-parent \
   --new-session \
   --clearenv \
@@ -494,7 +510,7 @@ exec "${BWRAP_BIN}" \
   "${sandbox_dirs[@]}" \
   --dir "/home/${current_user}" \
   --ro-bind /lib /lib \
-  --bind /tmp /tmp \
+  --bind "$dirty_tmp" /tmp \
   --ro-bind "${helper_root}/bin" /bin \
   --ro-bind "${helper_root}/usr/bin" /usr/bin \
   "${helper_file_binds[@]}" \

@@ -17,3 +17,9 @@ probe-bun-runtime:
     grep -Fq -- '--network-concurrency=8' "$(command -v bun)"
     touch "$HOME/.bun/install/cache/.scrubs-validation-cache-bind"
     bun -e 'process.exit(0)'
+
+probe-task-tmp:
+    test ! -e "$HOME/.local/state/scrubs-work"
+    test ! -e "$HOME/.local/share/scrubs/clean-auth"
+    ! command -v scrubs >/dev/null 2>&1
+    touch /tmp/scrubs-task-marker

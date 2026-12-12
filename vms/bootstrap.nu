@@ -705,7 +705,9 @@ def main [
   }
 
   cp ($repo_root | path join "home" ".gitconfig") ($payload_dir | path join "home" ".gitconfig")
-  cp ($repo_root | path join "home" ".gitignore_global") ($payload_dir | path join "home" ".gitignore_global")
+  let guest_excludes = ($payload_dir | path join "home" ".gitignore_global")
+  cp ($repo_root | path join "home" ".gitignore_global") $guest_excludes
+  "\n/.worktrees/\n" | save --append $guest_excludes
   cp ($vms_dir | path join "templates" "helix-config.toml") ($payload_dir | path join "home" ".config" "helix" "config.toml")
   cp ($repo_root | path join "home" ".config" "mise" "config.toml") ($payload_dir | path join "home" ".config" "mise" "config.toml")
   cp ($vms_dir | path join "templates" "profile") ($payload_dir | path join "home" ".profile")
@@ -755,6 +757,9 @@ def main [
 
   cp ($vms_dir | path join "flake.nix") ($payload_dir | path join "scrubs" "flake.nix")
   cp ($vms_dir | path join "flake.lock") ($payload_dir | path join "scrubs" "flake.lock")
+  cp -r ($vms_dir | path join "policies") ($payload_dir | path join "scrubs")
+  mkdir ($payload_dir | path join "scrubs" "workspaces")
+  cp ($vms_dir | path join "workspaces" "scrubs.py") ($payload_dir | path join "scrubs" "workspaces" "scrubs.py")
   cp ($vms_dir | path join "configuration.nix") ($payload_dir | path join "scrubs" "configuration.nix")
   for module_path in (ls ($vms_dir | path join "modules") | where type == file | get name | where ($it | str ends-with ".nix")) {
     cp $module_path ($payload_dir | path join "scrubs" "modules" ($module_path | path basename))
@@ -971,6 +976,7 @@ in
   $"
 { pkgs, ... }:
 {
+  scrubs.workspaces.enable = (not $for_base_image);
   _module.args.scrubsGuestUser = \"($guest_user)\";
   users.users = {
     \"($guest_user)\" = {

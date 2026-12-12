@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 
+export SCRUBS_AGENT=claude
 real_claude="/run/current-system/sw/bin/claude"
 lib_path="${HOME}/.local/libexec/scrubs/clean-auth-lib.sh"
 

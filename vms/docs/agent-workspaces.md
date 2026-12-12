@@ -1,6 +1,9 @@
 # Disposable agent workspaces in Scrubs
 
-**Proposed on 2026-12-12.** The audit covers the running Wayforge guest.
+**Design record, 2026-12-12.** See the [current implementation](../README.md#agent-workspaces-and-disk-pressure)
+for the shipped commands, paths and enforcement scope.
+
+The audit covers the running Wayforge guest.
 The design applies to developer accounts on Scrubs guests. All `scrubs work`
 commands, paths it manages and retention periods below are proposals.
 No cleanup or deployment was part of the audit.
