@@ -139,6 +139,13 @@ This split is deliberate. Bootstrap should remove retired scrubs-owned
 artifacts from the exact managed surface, but it should not wipe unrelated
 guest-local work just because a guest is re-bootstrapped in place.
 
+## Agent workspaces and disk pressure
+
+The [Wayforge audit and proposed Scrubs workspace policy](docs/agent-workspaces.md)
+describe where space goes, how Codex and Claude would discover the same
+rules, and which work the guest could expire automatically. This is a
+proposal. Bootstrap does not yet install a workspace manager or timer.
+
 ## Guest package-store cleanup
 
 Run `nu ./vms/free.nu <instance> --dry-run` to inspect cleanup, then omit
