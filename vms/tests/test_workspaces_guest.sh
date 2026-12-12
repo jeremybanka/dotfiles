@@ -1,0 +1,39 @@
+#!/bin/sh
+# Called from validate.nu in the disposable validation lab after mise install.
+set -eu
+test -d .git
+systemctl is-active --quiet scrubs-workspaces.timer
+scrubs policy work | grep -Fq 'scrubs work new'
+cmp /etc/claude-code/CLAUDE.md /etc/scrubs/policies/AGENTS.md
+grep -Fq 'scrubs work new' /etc/codex/config.toml
+grep -Fq 'claude-create' /etc/claude-code/managed-settings.json
+if SCRUBS_AGENT=codex scrubs work admit "$PWD" 2> /dev/null; then
+  echo "agent allowed in validation primary" >&2
+  exit 1
+fi
+
+tree="$(scrubs work new validation)"
+base="$(dirname "$tree")"
+id="$(basename "$base")"
+trap 'scrubs work finish "$id"' EXIT
+test "$(readlink ".worktrees/$id")" = "$tree"
+git check-ignore -q ".worktrees/$id"
+(
+  cd "$tree"
+  test "$(scrubs work scratch)" = "$base/scratch"
+  mise trust .mise.toml
+  SCRUBS_AGENT=codex just probe-dirty-boundary
+  SCRUBS_AGENT=claude just probe-task-tmp
+  test -f "$base/dirty-tmp/scrubs-task-marker"
+  test ! -e "$base/tmp/scrubs-task-marker"
+  if scrubs work finish "$id" 2> /dev/null; then
+    echo "active task was removed" >&2
+    exit 1
+  fi
+)
+scrubs work sweep --dry-run
+scrubs work finish "$id"
+trap - EXIT
+test ! -e "$base"
+test ! -L ".worktrees/$id"
+test -d .git

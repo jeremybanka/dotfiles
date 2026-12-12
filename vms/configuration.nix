@@ -8,6 +8,7 @@ in
 {
   imports = [
     ./modules/clean-base.nix
+    ./modules/clean-scrubs.nix
     ./modules/clean-playwright.nix
     ./modules/clean-tailscale.nix
   ]

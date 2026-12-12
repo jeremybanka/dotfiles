@@ -139,12 +139,78 @@ This split is deliberate. Bootstrap should remove retired scrubs-owned
 artifacts from the exact managed surface, but it should not wipe unrelated
 guest-local work just because a guest is re-bootstrapped in place.
 
+## Agent workspaces and disk pressure
+
+Developer bootstrap installs [the Scrubs CLI](workspaces/scrubs.py), the
+[machine policies](policies/AGENTS.md) and a persistent 15-minute timer.
+Run `scrubs` for a summary or `scrubs policy` to read the manual. From the
+host, try `limactl shell wayforge -- scrubs work status --sizes`.
+
+From a primary repository inside the guest, use this Bash workflow.
+
+```bash
+tree="$(scrubs work new fix-menu)"
+id="$(basename "$(dirname "$tree")")"
+scrubs work run "$id" -- codex
+scrubs work status
+scrubs work sweep --dry-run
+```
+
+You can also enter the printed directory directly or open it as an existing
+project over SSH. The checkout starts detached at HEAD. The ignored link
+`<primary>/.worktrees/<id>` points to `~/.worktrees/<id>/tree`. Scratch
+clones, temporary files and dedicated dirty runtime profiles live next to
+that tree. Only the current project, task's dirty temp and the usual
+sandbox helper and cache mounts enter dirty space. The registry stays in
+`~/.local/state/scrubs-work` outside all task binds.
+
+**After leaving a task, `scrubs work finish <id>` discards local changes.**
+The timer and `free.nu` use the same collector. A task expires after 24 idle
+hours. Below 10 GiB available, tasks idle for two hours can be reclaimed
+until 20 GiB is available. A one-time `scrubs work handoff <id>` extends
+normal retention to 72 hours. See `scrubs policy storage` for the pressure
+rules. The collector checks task and Git directory identities, back-pointers,
+mounts, shared leases and developer process handles. It removes only the
+registered task and its private Git administration directory. It runs no
+Git hooks or package code and never deletes branch refs. Detached commits
+may remain until Git GC. The remote is the only durable home for task work.
+
+[The NixOS module](modules/clean-scrubs.nix) installs the same short
+instructions in Codex system config and Claude managed memory, plus Claude
+worktree creation and removal hooks. Open managed checkouts directly in
+Codex. Native Codex worktrees have their own lifecycle. Existing OpenRig
+instructions about retaining local work need updating in the rig itself.
+Check fresh clients for conflicting custom instructions after installation.
+
+The launcher denies unmanaged linked trees and requires managed tasks for
+recognized agent sessions, including local Node proxies. It recognizes the
+clean wrappers, common client environment markers and process ancestry.
+Human primary checkouts and separate CI users retain their existing access.
+These checks cannot prevent an unrestricted shell from writing elsewhere.
+Legacy checkouts, unrelated scratch and system generations are never
+automatically adopted. See the [Wayforge audit and design](docs/agent-workspaces.md)
+for the evidence and remaining ideas.
+
+For a migration preview set `scrubs.workspaces.reportOnly = true;` in
+the guest shim. This warns on unmanaged admission and previews sweeps.
+Explicit finish and Claude removal requests still discard managed tasks.
+Inspect `journalctl -u scrubs-workspaces` for decisions. Re-bootstrap and
+restart sessions to pick up policy changes. Generic base image builds
+leave the manager disabled.
+
+Run `python3 -B -m unittest discover -s vms/tests -p test_workspaces.py`
+on Linux for the full fixture suite. `just scrubs-validate` also runs the
+[guest probe](tests/test_workspaces_guest.sh) before and after repeat
+bootstrap on the disposable validation guest.
+
 ## Guest package-store cleanup
 
 Run `nu ./vms/free.nu <instance> --dry-run` to inspect cleanup, then omit
 `--dry-run` to apply it. The pnpm step discovers both `<project>/.pnpm-store`
 and `<project>/node_modules/.pnpm-store`, including stores in deeply nested
-worktrees. It does not descend into installed dependencies or tool caches.
+worktrees. It skips the managed task root so maintenance cannot renew
+leases. On policy-enabled guests it leaves linked checkouts to their owner.
+It does not descend into installed dependencies or tool caches.
 
 Each store is pruned from its package root through `scrubs-dirty-exec pnpm`,
 using that project's mise-managed version and an explicit `--store-dir`.

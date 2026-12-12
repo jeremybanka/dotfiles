@@ -96,6 +96,7 @@ def --wrapped main [...args: string] {
     fail $"scrubs codex wrapper: missing real codex binary at ($real_codex)"
   }
 
+  $env.SCRUBS_AGENT = "codex"
   let guest_codex_home = ($env.HOME | path join ".codex")
   let configured_codex_home = ($env.CODEX_HOME? | default "")
   let normalized_codex_home = ($configured_codex_home | str trim --right --char "/")
