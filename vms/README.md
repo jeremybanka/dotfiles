@@ -164,22 +164,41 @@ that tree. Only the current project, task's dirty temp and the usual
 sandbox helper and cache mounts enter dirty space. The registry stays in
 `~/.local/state/scrubs-work` outside all task binds.
 
-**With enforcement enabled, `scrubs work finish <id>` discards local changes.**
-The timer and `free.nu` use the same collector. A task expires after 24 idle
+**Cleanup preserves local commits and refuses dirty checkouts.** Leave the
+task and use `scrubs work finish <id>` to release it. The Claude removal
+hook, timer and `free.nu` use the same checks. A task expires after 24 idle
 hours. Below 10 GiB available, tasks idle for two hours can be reclaimed
 until 20 GiB is available. A one-time `scrubs work handoff <id>` extends
 normal retention to 72 hours. See `scrubs policy storage` for the pressure
 rules. The collector checks task and Git directory identities, back-pointers,
 mounts, shared leases and developer process handles. It removes only the
 registered task and its private Git administration directory. It runs no
-Git hooks or package code and never deletes branch refs. Detached commits
-may remain until Git GC. The remote is the only durable home for task work.
+Git hooks or package code and never deletes branch refs.
+
+Before removing a checkout, Scrubs verifies that a local branch contains
+its commit. It reuses an existing branch or creates `scrubs/<id>` without
+moving any existing ref. Staged changes, tracked edits, untracked files
+outside Git ignores, nested repositories, unsupported index entries and
+earlier detached commits without a safe home block collection. Use
+`scrubs work sweep --dry-run` to see why an expired task was skipped.
+Preserve any unique files before finishing. Ignored outputs, ordinary
+scratch files, temporary files and runtime profiles are disposable.
+
+`scrubs work status` shows the repository, branch, commit and review date
+for newly retained branches and local changes to existing branches. A
+remote-tracking ref containing the commit suppresses the reminder for an
+existing branch. The collector works offline and cannot verify publication.
+Inspect the recorded commit with `git show <commit>` in the primary.
+After 30 days the reminder becomes due and stays visible until acknowledged
+with `scrubs work reviewed <id>`. Acknowledgment clears only the reminder.
+Never discard unique work or push without explicit authorization. A local
+branch survives task cleanup but losing the VM still loses local-only work.
 
 [The NixOS module](modules/clean-scrubs.nix) installs the same short
 instructions in Codex system config and Claude managed memory, plus Claude
 worktree creation and removal hooks. Open managed checkouts directly in
-Codex. Native Codex worktrees have their own lifecycle. Existing OpenRig
-instructions about retaining local work need updating in the rig itself.
+Codex. Native Codex worktrees have their own lifecycle. Keep the OpenRig
+requirement to protect unique local work when finishing a task.
 Check fresh clients for conflicting custom instructions after installation.
 
 The launcher denies unmanaged linked trees and requires managed tasks for

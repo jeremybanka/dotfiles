@@ -36,6 +36,14 @@ git check-ignore -q ".worktrees/$id"
   fi
 )
 scrubs work sweep --dry-run
+printf 'retain this\n' > "$tree/local-work"
+if [ "$preview" = false ] && scrubs work finish "$id" 2> /dev/null; then
+  echo "dirty task was removed" >&2
+  exit 1
+fi
+git -C "$tree" add local-work
+git -C "$tree" commit -qm 'Exercise local review retention'
+tip="$(git -C "$tree" rev-parse HEAD)"
 scrubs work finish "$id"
 trap - EXIT
 if [ "$preview" = true ]; then
@@ -44,8 +52,13 @@ if [ "$preview" = true ]; then
   printf '{"worktree_path":"%s"}\n' "$tree" | scrubs work claude-remove
   test -d "$tree"
   test -L ".worktrees/$id"
+  ! git show-ref --verify --quiet "refs/heads/scrubs/$id"
 else
   test ! -e "$base"
   test ! -L ".worktrees/$id"
+  test "$(git rev-parse "refs/heads/scrubs/$id")" = "$tip"
+  scrubs work status | grep -Fq "refs/heads/scrubs/$id"
+  scrubs work reviewed "$id"
+  test "$(git rev-parse "refs/heads/scrubs/$id")" = "$tip"
 fi
 test -d .git

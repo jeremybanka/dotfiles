@@ -9,10 +9,13 @@ machine rules, and `scrubs work status` to find existing tasks and deadlines.
   worktrees, sibling clones and ad hoc checkouts under /tmp.
 - Put extra clones, test fixtures and build roots in `scrubs work scratch`.
   Keep package commands inside the normal dirty mise sandbox.
-- Only the remote is durable. Push only with authorization. Verify the remote
-  ref before claiming work is saved. Report any local-only work and expiry.
-- Leave the task and run `scrubs work finish <id>` on delivery or abandonment.
-  In report-only mode, finish, Claude removal and sweeps preserve tasks.
-  With enforcement, finish discards even dirty and unpushed work. Idle tasks
-  expire after 24 hours, or after two hours under critical disk pressure.
-  Never rely on a local hold.
+- Keep unique work in the checkout. Commit intended changes when authorized.
+  Push only with authorization and verify the remote ref before reporting a
+  push. Never discard unique work without explicit authorization.
+- Leave the task and run `scrubs work finish <id>` on delivery. Cleanup keeps
+  dirty checkouts and verifies a local branch for committed work. Report the
+  branch, commit and 30-day review date or the task ID and remaining edits.
+  Review never deletes a branch. Local work still depends on this VM.
+- Idle tasks expire after 24 hours, or two hours under critical disk pressure.
+  Report-only mode preserves tasks. Ignored files, scratch, builds and temp
+  data are disposable. See `scrubs policy work` for retention details.

@@ -1,7 +1,9 @@
 # Disposable agent workspaces in Scrubs
 
-**Design record, 2026-12-12.** See the [current implementation](../README.md#agent-workspaces-and-disk-pressure)
-for the shipped commands, paths and enforcement scope.
+**Design record, 2026-12-12, amended 2026-12-14.** See the
+[current implementation](../README.md#agent-workspaces-and-disk-pressure)
+for the shipped commands, paths and enforcement scope. The review changed
+the original disposal proposal to preserve local commits and dirty work.
 
 The audit covers the running Wayforge guest.
 The design applies to developer accounts on Scrubs guests. All `scrubs work`
@@ -13,8 +15,8 @@ No cleanup or deployment was part of the audit.
 Give each task one disposable directory. Put its checkout, scratch clones,
 builds and temporary files there. Show it under the primary repo's
 `.worktrees/`. Give the guest responsibility for removing it, even if the
-agent crashes or forgets. The remote is the durable copy. Local changes,
-commits, locks and unfinished reviews confer no permanent claim on disk.
+agent crashes or forgets. Release clean checkouts once a local branch holds
+their commits. Keep dirty work in place until someone resolves it.
 
 Enforce this where the bytes accumulate. Require a recognized workspace
 before starting project tools, run a collector independent of the agent,
@@ -155,17 +157,15 @@ versioned Scrubs policy. Make this the entire everyday workflow.
 > clones, downloads, build roots and test fixtures. Never create a second
 > checkout elsewhere or lock one for safekeeping.
 >
-> Only the remote is durable. Push only when authorized, and verify the
-> intended remote ref before saying work is saved. Otherwise report that
-> the work is local and when it expires. Idle work expires after 24 hours,
-> or as soon as two hours under critical disk pressure. Leave the directory and run
-> `scrubs work finish <id>` when the task is delivered or abandoned. It
-> discards local work. If a handoff is pending, give the next agent the ID
-> and expiry. A crash or forgotten task is cleaned up automatically.
+> Push only when authorized and verify the intended remote ref. Otherwise
+> report the branch and commit or explain what remains in the checkout.
+> Idle tasks expire after 24 hours, or after two hours under critical disk
+> pressure. Leave the directory and run `scrubs work finish <id>` on delivery.
+> If a handoff is pending, give the next agent the ID and expiry.
 
 Reading and inspecting a primary is fine. A new permanent repo is an
 explicit human choice. A task in a repo without a remote still expires.
-No automatic push, stash, backup branch, tarball or indefinite hold.
+No automatic push, commit, stash or deletion of branches.
 
 ### One task, one owner
 
@@ -218,9 +218,8 @@ them as untrusted display data, never deletion targets.
    OpenRig-managed `~/AGENTS.md` and `~/CLAUDE.md`, no global instructions
    in the default agent homes and no managed files under either system
    config directory. The rig's `CULTURE.md` requires preservation of
-   unique unpushed work. Change that source to defer to the machine for
-   disposable workspaces and regenerate its copies before enforcement.
-   Keep the rule for durable primaries. Codex project discovery starts at
+   unique unpushed work. Honor that rule for both managed tasks and
+   durable primaries. Codex project discovery starts at
    the Git root, so a home-level file alone misses ordinary repo launches.
 4. **Route native entry points.** Pair Claude's
    [WorktreeCreate and WorktreeRemove hooks](https://code.claude.com/docs/en/hooks)
@@ -304,13 +303,12 @@ approval queue or notification on routine success.
   or package managers in the clean collector. Use trusted Git with sanitized
   config and verified metadata. If safe removal cannot be established,
   skip with a visible reason.
-- For expired managed trees, use [Git worktree removal](https://git-scm.com/docs/git-worktree)
-  with force for local changes. Clear only verified manager locks after
-  liveness checks. Handle owned nested trees first. Remove the task's
-  scratch, owned Nix output links and display link. Prefer detached HEAD.
-  Delete only a manager-created disposable ref still at its recorded tip
-  and unused elsewhere. Never prune arbitrary branches or unrelated Git
-  registrations. Local commit objects can remain until normal Git GC.
+- Verify clean status without loading project filters and check for earlier
+  detached commits. Keep dirty or ambiguous tasks. Reuse a local branch
+  containing the commit or create one atomically and verify it before
+  removing the checkout. Track local work for review after 30 days.
+  Only a human decision authorizes discarding unique work. The collector
+  never pushes, commits or deletes branches.
 - Persist partial progress and retry idempotently. `scrubs work sweep --dry-run`
   prints the same plan without mutation. Route the workspace phase of
   [free.nu](../free.nu) through this planner. Keep its broader maintenance
@@ -349,11 +347,11 @@ approval queue or notification on routine success.
    Block unregistered execution after validating the supported clients.
 4. **Make success measurable.** Every fresh agent must be able to name the
    creation command, storage location and expiry without prompting. Every
-   expired idle task should disappear within one timer interval. No active
+   eligible clean task should disappear within one timer interval. No active
    task, primary, unrelated lock, credential, agent history or CI checkout
    may be removed. Investigate recurring low space by owner, then adjust
    the budgets. To roll back, stop the timer and return admission to
-   report-only mode. Deleted local work is unrecoverable by design.
+   report-only mode. Deleted build outputs and scratch are unrecoverable.
 
 ### Tests before enabling deletion
 

@@ -85,13 +85,20 @@ class WorkspacesTest(unittest.TestCase):
         self.assertEqual(self.link.resolve(), self.tree)
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.assertIn("detached", self.git("worktree", "list", "--porcelain"))
-        (self.tree / "dirty").write_text("discard")
+        (self.tree / ".gitignore").write_text("/build/\n")
+        (self.tree / "build").mkdir()
+        (self.tree / "build/output").write_text("generated")
+        scrubs.git(self.tree, "add", ".gitignore")
         (self.base / "scratch/clone").mkdir()
         (self.base / "runtime/profile").mkdir()
         (self.base / "dirty-tmp/link").symlink_to(self.repo)
-        scrubs.git(self.tree, "commit", "-qm", "local", "--allow-empty")
+        scrubs.git(self.tree, "commit", "-qm", "local")
+        tip = scrubs.git(self.tree, "rev-parse", "HEAD")
+        branch = "refs/heads/scrubs/" + self.name
         before = self.m.record(self.name).read_bytes()
         self.sweep(25, dry=True)
+        self.assertFalse(self.git("for-each-ref", branch))
+        self.assertFalse(list(self.m.state.glob("*.review")))
         self.assertEqual(self.m.record(self.name).read_bytes(), before)
         self.assertTrue(self.tree.is_dir())
         self.sweep(25)
@@ -100,7 +107,91 @@ class WorkspacesTest(unittest.TestCase):
         self.assertFalse(self.link.is_symlink())
         self.assertFalse(self.m.record(self.name).exists())
         self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
+        self.assertEqual(self.git("rev-parse", branch), tip)
+        self.assertEqual(self.git("show", branch + ":.gitignore"), "/build/")
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.task["start"])
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.m.status(False)
+        self.assertIn("review by", out.getvalue())
+        self.assertIn(branch, out.getvalue())
+        with patch.object(scrubs.time, "time", return_value=time.time() + 32 * 24 * scrubs.HOUR), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.m.sweep()
+            self.m.status(False)
+        self.assertIn("review due", out.getvalue())
+        self.assertEqual(self.git("rev-parse", branch), tip)
         self.git("fsck", "--no-dangling")
+
+    def test_dirty_checkout_survives_finish_and_pressure(self):
+        work = self.tree / "work"
+        work.write_text("local")
+        self.m.free.return_value = 9 * scrubs.GIB
+        self.sweep(26)
+        self.assertEqual(work.read_text(), "local")
+        scrubs.git(self.tree, "add", "work")
+        with self.assertRaisesRegex(scrubs.Refused, "uncommitted"):
+            self.m.remove(self.task)
+        scrubs.git(self.tree, "commit", "-qm", "local")
+        work.write_text("more")
+        self.sweep(4)
+        self.assertEqual(work.read_text(), "more")
+        self.assertFalse(self.git("for-each-ref", "refs/heads/scrubs"))
+
+    def test_existing_branch_is_reused(self):
+        scrubs.git(self.tree, "switch", "-qc", "feature")
+        scrubs.git(self.tree, "commit", "-qm", "local", "--allow-empty")
+        tip = self.git("rev-parse", "feature")
+        self.m.remove(self.task)
+        self.assertEqual(self.git("rev-parse", "feature"), tip)
+        self.assertFalse(self.git("for-each-ref", "refs/heads/scrubs"))
+        self.assertIn("refs/heads/feature", next(self.m.state.glob("*.review")).read_text())
+
+    def test_remote_tracking_never_replaces_a_local_branch(self):
+        scrubs.git(self.tree, "commit", "-qm", "local", "--allow-empty")
+        tip = scrubs.git(self.tree, "rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/feature", tip)
+        self.m.report = True
+        self.sweep(25)
+        self.assertFalse(self.git("for-each-ref", "refs/heads/scrubs"))
+        self.assertFalse(list(self.m.state.glob("*.review")))
+        self.m.report = False
+        self.m.remove(self.task)
+        self.assertEqual(self.git("rev-parse", "scrubs/" + self.name), tip)
+
+    def test_published_branch_needs_no_review(self):
+        scrubs.git(self.tree, "switch", "-qc", "feature")
+        scrubs.git(self.tree, "commit", "-qm", "local", "--allow-empty")
+        self.git("update-ref", "refs/remotes/origin/feature", "feature")
+        self.m.remove(self.task)
+        self.assertFalse(list(self.m.state.glob("*.review")))
+        self.assertTrue(self.git("rev-parse", "feature"))
+
+    def test_interrupted_removal_rechecks_surviving_checkout(self):
+        self.task["removing"] = True
+        self.m.save(self.task)
+        (self.tree / "new").write_text("more work")
+        self.sweep(0)
+        self.assertEqual((self.tree / "new").read_text(), "more work")
+
+    def test_conflict_and_earlier_detached_work_block_cleanup(self):
+        branch = "scrubs/" + self.name
+        self.git("branch", branch)
+        scrubs.git(self.tree, "commit", "-qm", "local", "--allow-empty")
+        tip = scrubs.git(self.tree, "rev-parse", "HEAD")
+        self.sweep(25)
+        self.assertEqual(self.git("rev-parse", branch), self.task["start"])
+        self.assertTrue(self.tree.exists())
+        scrubs.git(self.tree, "switch", "-q", "--detach", self.task["start"])
+        with self.assertRaisesRegex(scrubs.Refused, tip):
+            self.m.remove(self.task)
+        self.git("branch", "rescued", tip)
+        self.m.remove(self.task)
+        self.assertEqual(self.git("rev-parse", "rescued"), tip)
+
+    def test_nested_repo_is_preserved(self):
+        scrubs.git(self.base / "scratch", "init", "-q", "nested")
+        with self.assertRaisesRegex(scrubs.Refused, "nested repository"):
+            self.m.remove(self.task)
 
     def test_handoff_and_critical_pressure(self):
         self.m.touch(self.task, handoff=True)
@@ -194,9 +285,19 @@ class WorkspacesTest(unittest.TestCase):
             self.m.check(self.task)
         (self.base / "scratch").unlink()
         (self.base / "old").rename(self.base / "scratch")
+        marker = self.repo / "ran"
+        hook = self.repo / "reference-transaction"
+        hook.write_text(f"#!/bin/sh\ntouch '{marker}'\n")
+        hook.chmod(0o755)
+        (self.tree / ".gitattributes").write_text("work filter=check\n")
+        (self.tree / "work").write_text("data")
+        scrubs.git(self.tree, "add", ".")
+        scrubs.git(self.tree, "commit", "-qm", "local")
         self.git("config", "core.hooksPath", str(self.repo))
-        with patch.object(scrubs, "git", side_effect=AssertionError("collector invoked Git")):
-            self.m.remove(self.task)
+        self.git("config", "filter.check.clean", f"touch '{marker}' && cat")
+        (self.tree / "work").write_text("data")
+        self.m.remove(self.task)
+        self.assertFalse(marker.exists())
 
     def test_interrupted_removal(self):
         real = shutil.rmtree
@@ -306,6 +407,14 @@ class WorkspacesTest(unittest.TestCase):
         self.assertTrue(self.link.resolve(strict=True).samefile(self.tree))
         self.m.check(self.m.current(Path(path)))
         config.write_text(enabled)
+        with self.assertRaisesRegex(scrubs.Refused, "uncommitted"):
+            cli("work", "claude-remove", worktree_path=str(self.tree))
+        scrubs.git(Path(path), "commit", "-qm", "hook task", "--allow-empty")
         cli("work", "claude-remove", worktree_path=path)
+        name = Path(path).parent.name
+        self.assertIn("refs/heads/scrubs/" + name, cli("work", "status"))
+        cli("work", "reviewed", name)
+        self.assertNotIn(name, cli("work", "status"))
+        self.assertTrue(self.git("rev-parse", "scrubs/" + name))
         self.assertFalse(Path(path).exists())
         self.assertTrue(self.tree.exists())

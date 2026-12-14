@@ -13,11 +13,13 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 
 ETC = Path("/etc/scrubs")
 GIT = "/run/current-system/sw/bin/git"
 HOUR = 3600
+REVIEW = 30 * 24 * HOUR
 GIB = 1024**3
 CRITICAL, TARGET = 10 * GIB, 20 * GIB
 SLUG = r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,47}"
@@ -45,6 +47,53 @@ def git(repo, *args):
     result = subprocess.run(cmd, env=env, text=True, capture_output=True)
     require(not result.returncode, result.stderr.strip() or f"git {args[0]} failed")
     return result.stdout.rstrip("\n")
+
+
+def maintenance_git(directory, *args, **paths):
+    # No inherited Git settings, network, external hooks or optional index writes.
+    env = dict(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1",
+               GIT_OPTIONAL_LOCKS="0", GIT_ALLOW_PROTOCOL="", LC_ALL="C",
+               TMPDIR=tempfile.gettempdir(), **paths)
+    cmd = [GIT, "-C", directory, "-c", "core.hooksPath=/dev/null",
+           "-c", "core.fsmonitor=false", *args]
+    result = subprocess.run(cmd, env=env, capture_output=True)
+    require(not result.returncode and not result.stderr,
+            os.fsdecode(result.stderr).strip() or f"cannot verify git {args[0]}")
+    return os.fsdecode(result.stdout).rstrip("\n")
+
+
+def check_clean(p, tip, state):
+    tree, admin = p["base"] / "tree", p["admin"]
+    require(not any((admin / name).exists() for name in (
+        "index.lock", "HEAD.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD",
+        "rebase-merge", "rebase-apply", "sequencer", "BISECT_START", "modules",
+    )), "unfinished Git operation or submodule state")
+    index = admin / "index"
+    require(stat.S_ISREG(index.lstat().st_mode), "invalid Git index")
+    # Never run status with the project's config. In particular a configured
+    # clean filter could otherwise execute during unattended collection.
+    with tempfile.TemporaryDirectory(dir=state) as tmp:
+        fmt = "sha256" if len(tip) == 64 else "sha1"
+        maintenance_git(tmp, "init", "-q", "--bare", "--template=", f"--object-format={fmt}")
+        (Path(tmp) / "HEAD").write_text(tip + "\n")
+        paths = dict(GIT_DIR=tmp, GIT_WORK_TREE=str(tree), GIT_INDEX_FILE=str(index),
+                     GIT_OBJECT_DIRECTORY=str(p["common"] / "objects"))
+        files = maintenance_git(tmp, "ls-files", "-v", "--stage", "-z", **paths)
+        require(all(entry.startswith(("H 100", "H 120000")) for entry in files.split("\0")
+                    if entry), "submodule, conflict or hidden index entries need review")
+        changes = maintenance_git(tmp, "status", "--porcelain=v1", "-z", "--untracked-files=normal",
+                                  "--ignore-submodules=all", **paths)
+        require(not changes, "uncommitted work preserved, review the checkout before finishing")
+
+    def fail(error):
+        raise error
+
+    for root in (tree, p["base"] / "scratch"):
+        for path, dirs, files in os.walk(root, onerror=fail):
+            if Path(path) != tree:
+                require(".git" not in dirs and ".git" not in files,
+                        f"nested repository needs review at {path}")
 
 
 def identity(path):
@@ -178,8 +227,8 @@ class Workspaces:
         require(re.fullmatch(TASK, name), "expected the full task ID from scrubs work status")
         return self.state / (name + ".json")
 
-    def save(self, t):
-        dest = self.record(t["id"])
+    def save(self, t, suffix=".json"):
+        dest = self.record(t["id"]).with_suffix(suffix)
         tmp = dest.with_suffix("." + secrets.token_hex(6))
         with tmp.open("x") as f:
             json.dump(t, f)
@@ -261,6 +310,7 @@ class Workspaces:
         require(admin.parent == repo / ".git/worktrees" and re.fullmatch(r"tree[0-9]*", admin.name),
                 f"unexpected worktree registration at {admin}")
         t = dict(id=name, user=os.getuid(), repo=str(repo), admin=admin.name, last=time.time())
+        t["start"] = pointer(admin / "HEAD")
         t["dirs"] = {k: identity(v) for k, v in self.paths(t).items()}
         t["parts"] = {part: identity(base / part)
                       for part in ("tree", "scratch", "tmp", "dirty-tmp", "runtime")}
@@ -302,9 +352,42 @@ class Workspaces:
             print("scrubs warning: " + msg, file=sys.stderr)
         return None
 
+    def preserve(self, t, p, dry):
+        tree = p["base"] / "tree"
+        tip = maintenance_git(tree, "rev-parse", "--verify", "HEAD^{commit}")
+        check_clean(p, tip, self.state)
+        # A task can switch away from an earlier detached line of development.
+        history = maintenance_git(tree, "reflog", "show", "--format=%H", "HEAD").splitlines()
+        previous = set(history) - {tip}
+        if previous:
+            orphan = maintenance_git(tree, "rev-list", "-1", *sorted(previous),
+                                     "--not", tip, "--branches")
+            require(not orphan, f"preserve earlier detached commit {orphan} on a branch first")
+        # A remote-tracking ref can disappear at fetch. Require a local branch.
+        containing = maintenance_git(p["repo"], "for-each-ref", "--contains", tip,
+                                     "--format=%(refname)", "refs/heads", "refs/remotes").splitlines()
+        refs = [ref for ref in containing if ref.startswith("refs/heads/")]
+        # Cached remote information may suppress a reminder, never substitute
+        # for a local branch or authorize a push.
+        remind = not refs or (tip != t.get("start") and len(refs) == len(containing))
+        ref = refs[0] if refs else "refs/heads/scrubs/" + re.sub(r"\.{2,}", "-", t["id"])
+        if dry:
+            if remind:
+                print(f"would retain {tip} on {ref}", file=sys.stderr)
+            return
+        if not refs:
+            # Atomic create only. Never move an existing branch.
+            maintenance_git(p["repo"], "update-ref", "--no-deref", ref, tip, "0" * len(tip))
+        maintenance_git(p["repo"], "merge-base", "--is-ancestor", tip, ref)
+        require(maintenance_git(tree, "rev-parse", "--verify", "HEAD^{commit}") == tip,
+                "HEAD changed during cleanup")
+        if not remind:
+            return
+        review = dict(id=t["id"], repo=t["repo"], ref=ref, tip=tip, due=time.time() + REVIEW)
+        self.save(review, ".review")
+        print(f"retained {tip} on {ref}, review {stamp(review['due'])}", file=sys.stderr)
+
     def remove(self, t, dry=False, idle_since=None):
-        # Only delete the two directories whose identities were recorded at
-        # creation. Do not run Git against untrusted hooks/config during GC.
         base = self.check(t)
         p = self.paths(t)
         with ExitStack() as stack:
@@ -328,11 +411,17 @@ class Workspaces:
                 if idle_since is not None and latest_edit(p["admin"]) > idle_since:
                     raise Active("recent Git activity")
             self.check(t)
-            if dry:
-                return
-            if self.report:
+            if self.report and not dry:
                 print(f"report only: preserved {t['id']}", file=sys.stderr)
                 return
+            if os.path.lexists(base):
+                # A failed removal can leave a writable tree behind. Check it
+                # again, and stop for inspection if only part of it survived.
+                self.check(dict(t, removing=False))
+                self.preserve(t, p, dry)
+            if dry:
+                return
+            self.check(dict(t, removing=False) if os.path.lexists(base) else t)
             require(shutil.rmtree.avoids_symlink_attacks, "fd-safe removal unavailable")
             # Persist the intent before the first unlink. Retry an interrupted
             # deletion only for the original inodes, never a reused path.
@@ -384,6 +473,14 @@ class Workspaces:
         print(f"Scrubs v1 | {ETC}/policies | {self.free()/GIB:.1f} GiB free")
         print("24h idle, 72h handoff, 2h idle below 10 GiB, target 20 GiB")
         print("report only" if self.report else "automatic collection enabled")
+        for path in sorted(self.state.glob("*.review")):
+            try:
+                review = json.loads(pointer(path))
+                label = "review due" if time.time() >= review["due"] else "review by"
+                print(path.stem, label, stamp(review["due"]), review["repo"],
+                      review["ref"], review["tip"])
+            except (OSError, ValueError, KeyError, TypeError, Refused) as error:
+                print(path.stem, "invalid review", error)
         for t in sorted(self.entries(), key=deadline):
             base = self.root / t["id"]
             try:
@@ -417,7 +514,8 @@ def arguments():
     for action in ("claude-create", "claude-remove"):
         actions.add_parser(action, help="Claude Code hook")
     for action, help_text in (
-        ("finish", "discard the task, including uncommitted changes"),
+        ("finish", "release a clean checkout after preserving its commits"),
+        ("reviewed", "dismiss a review reminder without deleting any branch"),
         ("resume", "renew the lease and print the checkout path"),
         ("handoff", "extend once for 72 hours"),
         ("run", "run a command in the task under a shared lease"),
@@ -474,6 +572,8 @@ def main():
             manager.sweep(args.dry_run)
         elif action == "finish":
             manager.remove(manager.load(args.id))
+        elif action == "reviewed":
+            manager.record(args.id).with_suffix(".review").unlink()
         else:
             task = manager.load(args.id)
             base = manager.touch(task, action == "handoff")
