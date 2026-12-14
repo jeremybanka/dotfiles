@@ -81,6 +81,12 @@ scrubs_prune_pnpm_stores
         self.assertIn('processes are active', result.stdout)
         self.assertEqual(self.recorded(), [])
 
+    def test_maintenance_does_not_refresh_managed_leases(self):
+        self.project('.worktrees/issue/tree', 'node_modules/.pnpm-store')
+        self.project('.worktrees/issue/scratch/clone', '.pnpm-store')
+        self.assertEqual(self.cleanup().returncode, 0)
+        self.assertEqual(self.recorded(), [])
+
     def test_skips_symlink_orphan_and_global_stores(self):
         global_store = self.home / '.local/share/pnpm/store'
         global_store.mkdir(parents=True)

@@ -4,7 +4,7 @@ scrubs_prune_pnpm_stores() {
   local scan_root="${1:-$HOME}"
   local dirty_exec="$HOME/.local/bin/scrubs-dirty-exec"
   local candidate store_dir project_dir size version_dir registry registered_project
-  local unsafe_store registered_count
+  local unsafe_store registered_count git_root
   local failed=0
 
   if dirty_space_active; then
@@ -39,6 +39,15 @@ scrubs_prune_pnpm_stores() {
     if [[ ! -f "$project_dir/package.json" ]]; then
       log WARN "Skipping orphan pnpm store at $store_dir; no package.json at $project_dir"
       continue
+    fi
+    if [[ -f /etc/scrubs/workspaces.json ]]; then
+      # Maintenance must neither renew a managed task nor attempt to run
+      # package code in a legacy linked tree that admission would reject.
+      git_root="$(git -C "$project_dir" rev-parse --show-toplevel 2> /dev/null || true)"
+      if [[ -z "$git_root" || ! -d "$git_root/.git" ]]; then
+        log INFO "Leaving linked or unregistered store at $store_dir to its owner"
+        continue
+      fi
     fi
 
     # Even a repo-local store may have been shared with another worktree.
@@ -78,7 +87,7 @@ scrubs_prune_pnpm_stores() {
       failed=1
     fi
   done < <(find "$scan_root" -type d \( \
-    -name node_modules -o -name .pnpm-store -o -name .git -o \
+    -path "$HOME/.worktrees" -o -name node_modules -o -name .pnpm-store -o -name .git -o \
     -name .local -o -name .cache -o -name .bun -o -name .rustup -o \
     -name target \
     \) -prune -print0)

@@ -9,6 +9,9 @@ in
     ./wayfarer-ci.nix
   ];
 
+  # Observe collection decisions before enabling disposal on Wayforge.
+  scrubs.workspaces.reportOnly = true;
+
   environment.systemPackages = with pkgs; [
     python3
     (writeShellScriptBin "python" ''
