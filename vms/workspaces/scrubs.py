@@ -81,6 +81,11 @@ def stamp(ts):
     return datetime.fromtimestamp(ts).astimezone().isoformat(timespec="minutes")
 
 
+def expiry(task, report):
+    label = "report only, would expire" if report else "expires"
+    return f"{label} {stamp(deadline(task))}"
+
+
 def agent_session():
     if any(os.getenv(k) for k in ("SCRUBS_AGENT", "CODEX_THREAD_ID", "CLAUDECODE")):
         return True
@@ -262,7 +267,7 @@ class Workspaces:
         self.check(t)
         self.save(t)
         (links / name).symlink_to(tree)
-        print(f"{name} expires {stamp(deadline(t))}, or after 2h idle below 10 GiB", file=sys.stderr)
+        print(f"{name} {expiry(t, self.report)}, or after 2h idle below 10 GiB", file=sys.stderr)
         return tree
 
     def current(self, cwd):
@@ -318,8 +323,15 @@ class Workspaces:
             if os.path.lexists(p["admin"]):
                 reason = busy(p["admin"])
                 require(not reason, reason)
+                # Committing staged work can update only the private Git
+                # directory (HEAD, index, reflog), outside the task tree.
+                if idle_since is not None and latest_edit(p["admin"]) > idle_since:
+                    raise Active("recent Git activity")
             self.check(t)
             if dry:
+                return
+            if self.report:
+                print(f"report only: preserved {t['id']}", file=sys.stderr)
                 return
             require(shutil.rmtree.avoids_symlink_attacks, "fd-safe removal unavailable")
             # Persist the intent before the first unlink. Retry an interrupted
@@ -376,7 +388,7 @@ class Workspaces:
             base = self.root / t["id"]
             try:
                 self.check(t)
-                info = "removing" if t.get("removing") else f"expires {stamp(deadline(t))}"
+                info = "removing" if t.get("removing") else expiry(t, self.report)
                 if sizes and not t.get("removing"):
                     du = subprocess.run(["/run/current-system/sw/bin/du", "-shx", "--", base],
                                         capture_output=True, text=True)
@@ -466,7 +478,7 @@ def main():
             task = manager.load(args.id)
             base = manager.touch(task, action == "handoff")
             if action != "run":
-                print(f"expires {stamp(deadline(task))}", file=sys.stderr)
+                print(expiry(task, manager.report), file=sys.stderr)
                 print(base / "tree")
                 return
             require(args.command, "specify a command to run")

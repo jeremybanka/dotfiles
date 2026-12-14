@@ -17,7 +17,7 @@ in {
     reportOnly = lib.mkOption {
       type = lib.types.bool;
       default = false;
-      description = "Preview automatic sweeps and warn on admission failures during migration.";
+      description = "Preserve managed tasks on sweeps, finish and Claude removal, and warn on unmanaged admission.";
     };
   };
 

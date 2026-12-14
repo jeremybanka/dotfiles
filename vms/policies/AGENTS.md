@@ -12,5 +12,7 @@ machine rules, and `scrubs work status` to find existing tasks and deadlines.
 - Only the remote is durable. Push only with authorization. Verify the remote
   ref before claiming work is saved. Report any local-only work and expiry.
 - Leave the task and run `scrubs work finish <id>` on delivery or abandonment.
-  This discards even dirty and unpushed work. Idle tasks expire after 24 hours,
-  or after two hours under critical disk pressure. Never rely on a local hold.
+  In report-only mode, finish, Claude removal and sweeps preserve tasks.
+  With enforcement, finish discards even dirty and unpushed work. Idle tasks
+  expire after 24 hours, or after two hours under critical disk pressure.
+  Never rely on a local hold.

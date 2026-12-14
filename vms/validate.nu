@@ -402,7 +402,7 @@ def probe-workspaces [instance_name: string, lab_dir: string, label: string] {
   if $result.exit_code != 0 {
     return (fail-entry $label (summarize-command-failure $result "Managed workspace validation failed"))
   }
-  pass-entry $label "Verified machine policy, timer, admission, private temp, active lease and teardown"
+  pass-entry $label "Verified machine policy, timer, admission, private temp, active lease and configured removal behavior"
 }
 
 def probe-aube-runtime [instance_name: string, lab_dir: string, label: string] {

@@ -7,7 +7,11 @@ scrubs policy work | grep -Fq 'scrubs work new'
 cmp /etc/claude-code/CLAUDE.md /etc/scrubs/policies/AGENTS.md
 grep -Fq 'scrubs work new' /etc/codex/config.toml
 grep -Fq 'claude-create' /etc/claude-code/managed-settings.json
-if SCRUBS_AGENT=codex scrubs work admit "$PWD" 2> /dev/null; then
+preview="$(jq -r .reportOnly /etc/scrubs/workspaces.json)"
+if [ "$preview" = true ]; then
+  warning="$(SCRUBS_AGENT=codex scrubs work admit "$PWD" 2>&1)"
+  printf '%s\n' "$warning" | grep -Fq 'scrubs warning: unmanaged checkout'
+elif SCRUBS_AGENT=codex scrubs work admit "$PWD" 2> /dev/null; then
   echo "agent allowed in validation primary" >&2
   exit 1
 fi
@@ -34,6 +38,14 @@ git check-ignore -q ".worktrees/$id"
 scrubs work sweep --dry-run
 scrubs work finish "$id"
 trap - EXIT
-test ! -e "$base"
-test ! -L ".worktrees/$id"
+if [ "$preview" = true ]; then
+  test -d "$tree"
+  test -L ".worktrees/$id"
+  printf '{"worktree_path":"%s"}\n' "$tree" | scrubs work claude-remove
+  test -d "$tree"
+  test -L ".worktrees/$id"
+else
+  test ! -e "$base"
+  test ! -L ".worktrees/$id"
+fi
 test -d .git

@@ -164,7 +164,7 @@ that tree. Only the current project, task's dirty temp and the usual
 sandbox helper and cache mounts enter dirty space. The registry stays in
 `~/.local/state/scrubs-work` outside all task binds.
 
-**After leaving a task, `scrubs work finish <id>` discards local changes.**
+**With enforcement enabled, `scrubs work finish <id>` discards local changes.**
 The timer and `free.nu` use the same collector. A task expires after 24 idle
 hours. Below 10 GiB available, tasks idle for two hours can be reclaimed
 until 20 GiB is available. A one-time `scrubs work handoff <id>` extends
@@ -191,9 +191,12 @@ Legacy checkouts, unrelated scratch and system generations are never
 automatically adopted. See the [Wayforge audit and design](docs/agent-workspaces.md)
 for the evidence and remaining ideas.
 
-For a migration preview set `scrubs.workspaces.reportOnly = true;` in
-the guest shim. This warns on unmanaged admission and previews sweeps.
-Explicit finish and Claude removal requests still discard managed tasks.
+The Wayforge shim sets `scrubs.workspaces.reportOnly = true;` for its initial
+rollout. Other developer guests enforce the policy unless their shim opts
+into preview. Preview warns on unmanaged admission and preserves managed
+tasks during sweeps, explicit finish and Claude removal. Deadlines still
+advance. Review `scrubs work sweep --dry-run` before turning off preview,
+since the first live sweep can collect tasks that expired during preview.
 Inspect `journalctl -u scrubs-workspaces` for decisions. Re-bootstrap and
 restart sessions to pick up policy changes. Generic base image builds
 leave the manager disabled.

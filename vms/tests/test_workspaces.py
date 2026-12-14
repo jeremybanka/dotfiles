@@ -126,6 +126,27 @@ class WorkspacesTest(unittest.TestCase):
         self.sweep(25)
         self.assertTrue(file.exists())
 
+    def test_commit_of_old_staged_changes_renews_idle_task(self):
+        (self.tree / "work").write_text("staged earlier")
+        scrubs.git(self.tree, "add", "work")
+        old = int(time.time()) - 25 * scrubs.HOUR
+        self.task["last"] = old
+        self.m.save(self.task)
+        for root in (self.base, self.admin):
+            for path in (root, *root.rglob("*")):
+                os.utime(path, (old, old))
+        scrubs.git(self.tree, "commit", "-qm", "new commit")
+        self.assertEqual(scrubs.latest_edit(self.base), old)
+        self.sweep(0)
+        self.assertTrue(self.tree.exists())
+        # Check pressure independently of the normal sweep's lease renewal.
+        self.m.save(self.task)
+        self.m.free.return_value = 9 * scrubs.GIB
+        self.sweep(1)
+        self.assertTrue(self.tree.exists())
+        self.sweep(3)
+        self.assertFalse(self.tree.exists())
+
     def test_pressure_stops_at_target(self):
         other = self.m.new("second", self.repo)
         self.m.free.side_effect = [9 * scrubs.GIB] + [21 * scrubs.GIB] * 4
@@ -272,6 +293,19 @@ class WorkspacesTest(unittest.TestCase):
         self.assertTrue(Path(path).exists())
         with self.assertRaises(scrubs.Refused):
             cli("work", "claude-remove", worktree_path=str(self.repo))
+        config = etc / "workspaces.json"
+        enabled = config.read_text()
+        config.write_text(json.dumps(dict(user="fixture", reportOnly=True)))
+        before = self.m.record(self.name).read_bytes()
+        with contextlib.redirect_stderr(io.StringIO()) as preview:
+            cli("work", "finish", self.name)
+            cli("work", "claude-remove", worktree_path=path)
+        self.assertIn(self.name, preview.getvalue())
+        self.assertIn(Path(path).parent.name, preview.getvalue())
+        self.assertEqual(self.m.record(self.name).read_bytes(), before)
+        self.assertTrue(self.link.resolve(strict=True).samefile(self.tree))
+        self.m.check(self.m.current(Path(path)))
+        config.write_text(enabled)
         cli("work", "claude-remove", worktree_path=path)
         self.assertFalse(Path(path).exists())
         self.assertTrue(self.tree.exists())
