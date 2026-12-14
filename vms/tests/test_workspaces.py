@@ -366,6 +366,9 @@ class WorkspacesTest(unittest.TestCase):
             finally:
                 child.terminate()
                 child.wait()
+        with self.assertRaisesRegex(scrubs.Refused, "uncommitted"):
+            self.m.remove(self.task)
+        (self.tree / "log").unlink()
         self.m.remove(self.task)
 
     def test_policy_and_claude_hooks(self):
