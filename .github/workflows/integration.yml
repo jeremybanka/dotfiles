@@ -43,6 +43,8 @@ jobs:
         with:
           version: 2026.10.17
           github_token: ${{ github.token }}
+      - name: Host workspace preview
+        run: /usr/bin/python3 -I -B -m unittest discover -s vms/tests -p 'test_host_workspaces.py' -v
       - run: mise exec github:nushell/nushell@0.114.1 -- just scrubs-validation-static
       - run: just scrubs-image-export-test
       - name: Local Node commands and native completion (Nu 0.116+)

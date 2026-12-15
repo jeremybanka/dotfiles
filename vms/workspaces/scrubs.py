@@ -204,6 +204,15 @@ def latest_edit(base):
 
 
 class Workspaces:
+    critical, target = CRITICAL, TARGET
+    minimum = CRITICAL
+    link_tasks = True
+    du = "/run/current-system/sw/bin/du"
+    location = ETC / "policies"
+
+    def activity(self, path):
+        return busy(path)
+
     def __init__(self, home, report=False):
         self.home = home
         self.root = home / ".worktrees"
@@ -248,7 +257,8 @@ class Workspaces:
     def paths(self, t):
         repo = Path(t["repo"])
         return {
-            "repo": repo, "common": repo / ".git", "links": repo / ".worktrees",
+            "repo": repo, "common": repo / ".git",
+            "links": repo / ".worktrees" if self.link_tasks else repo,
             "admins": repo / ".git/worktrees",
             "admin": repo / ".git/worktrees" / t["admin"],
             "root": self.root, "base": self.root / t["id"],
@@ -282,15 +292,16 @@ class Workspaces:
         require(repo != self.home and not repo.is_relative_to(self.root)
                 and "\n" not in str(repo), "start in a primary repository")
         name = slug + "-" + secrets.token_hex(5)
-        links = repo / ".worktrees"
-        links.mkdir(exist_ok=True)
-        identity(links)
-        require(git(repo, "check-ignore", f".worktrees/{name}"),
-                "guest Git excludes must ignore /.worktrees/")
-        self.root.mkdir(mode=0o700, exist_ok=True)
+        if self.link_tasks:
+            links = repo / ".worktrees"
+            links.mkdir(exist_ok=True)
+            identity(links)
+            require(git(repo, "check-ignore", f".worktrees/{name}"),
+                    "guest Git excludes must ignore /.worktrees/")
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         identity(self.root)
         self.sweep()
-        require(self.free() >= CRITICAL, "under 10 GiB available, inspect scrubs work status")
+        require(self.free() >= self.minimum, "under 10 GiB available, inspect scrubs work status")
         base = self.root / name
         base.mkdir(mode=0o700)
         tree = base / "tree"
@@ -316,8 +327,9 @@ class Workspaces:
                       for part in ("tree", "scratch", "tmp", "dirty-tmp", "runtime")}
         self.check(t)
         self.save(t)
-        (links / name).symlink_to(tree)
-        print(f"{name} {expiry(t, self.report)}, or after 2h idle below 10 GiB", file=sys.stderr)
+        if self.link_tasks:
+            (links / name).symlink_to(tree)
+        print(f"{name} {expiry(t, self.report)}, or after 2h idle below {self.critical//GIB} GiB", file=sys.stderr)
         return tree
 
     def current(self, cwd):
@@ -397,14 +409,14 @@ class Workspaces:
                     fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     raise Active("running command")
-                reason = busy(base)
+                reason = self.activity(base)
                 if reason and reason.startswith("active pid"):
                     raise Active(reason)
                 require(not reason, reason)
                 if idle_since is not None and latest_edit(base) > idle_since:
                     raise Active("recent edits")
             if os.path.lexists(p["admin"]):
-                reason = busy(p["admin"])
+                reason = self.activity(p["admin"])
                 require(not reason, reason)
                 # Committing staged work can update only the private Git
                 # directory (HEAD, index, reflog), outside the task tree.
@@ -432,10 +444,11 @@ class Workspaces:
                     if os.path.lexists(p[key]):
                         require(identity(p[key]) == t["dirs"][key], "directory changed")
                         shutil.rmtree(p[key].name, dir_fd=fd)
-            with directory(p["links"], t["dirs"]["links"]) as fd:
-                link = p["links"] / t["id"]
-                if link.is_symlink() and os.readlink(link) == str(base / "tree"):
-                    os.unlink(link.name, dir_fd=fd)
+            if self.link_tasks:
+                with directory(p["links"], t["dirs"]["links"]) as fd:
+                    link = p["links"] / t["id"]
+                    if link.is_symlink() and os.readlink(link) == str(base / "tree"):
+                        os.unlink(link.name, dir_fd=fd)
             self.record(t["id"]).unlink()
 
     def entries(self):
@@ -448,7 +461,7 @@ class Workspaces:
     def sweep(self, dry=False):
         dry = dry or self.report
         now, before = time.time(), self.free()
-        pressure = before < CRITICAL
+        pressure = before < self.critical
         for t in sorted(self.entries(), key=lambda item: item["last"]):
             reason = "interrupted removal" if t.get("removing") else "expired"
             if not t.get("removing") and now < deadline(t):
@@ -459,19 +472,19 @@ class Workspaces:
                 cutoff = None if t.get("removing") else now - (2 if pressure else 24) * HOUR
                 self.remove(t, dry, cutoff)
                 print("would remove" if dry else "removed", t["id"], reason, file=sys.stderr)
-                if self.free() >= TARGET:
+                if self.free() >= self.target:
                     pressure = False
             except (OSError, Refused, KeyError, TypeError) as error:
                 if not dry and isinstance(error, Active):
                     t["last"] = now
                     self.save(t)
                 print(f"skip {t['id']}: {error}", file=sys.stderr)
-        if before < TARGET or self.free() != before:
+        if before < self.target or self.free() != before:
             print(f"available GiB {before/GIB:.2f} -> {self.free()/GIB:.2f}", file=sys.stderr)
 
     def status(self, sizes):
-        print(f"Scrubs v1 | {ETC}/policies | {self.free()/GIB:.1f} GiB free")
-        print("24h idle, 72h handoff, 2h idle below 10 GiB, target 20 GiB")
+        print(f"Scrubs v1 | {self.location} | {self.free()/GIB:.1f} GiB free")
+        print(f"24h idle, 72h handoff, 2h idle below {self.critical//GIB} GiB, target {self.target//GIB} GiB")
         print("report only" if self.report else "automatic collection enabled")
         for path in sorted(self.state.glob("*.review")):
             try:
@@ -487,7 +500,7 @@ class Workspaces:
                 self.check(t)
                 info = "removing" if t.get("removing") else expiry(t, self.report)
                 if sizes and not t.get("removing"):
-                    du = subprocess.run(["/run/current-system/sw/bin/du", "-shx", "--", base],
+                    du = subprocess.run([self.du, "-shx", "--", base],
                                         capture_output=True, text=True)
                     info += " " + (du.stdout.split()[0] if not du.returncode else "size unknown")
                 if Path.cwd().is_relative_to(base):
@@ -501,18 +514,24 @@ class Workspaces:
                     print("unregistered, preserved", entry)
 
 
-def arguments():
-    parser = argparse.ArgumentParser(prog="scrubs")
+def arguments(host=False):
+    parser = argparse.ArgumentParser(prog="scrubs-host" if host else "scrubs")
     groups = parser.add_subparsers(dest="group")
+    if host:
+        report = groups.add_parser("report", help="preview workspaces and artifact retention")
+        report.add_argument("--scheduled", action="store_true", help=argparse.SUPPRESS)
+        groups.add_parser("install", help="install the Mac CLI and preview timer")
     policy = groups.add_parser("policy")
-    policy.add_argument("topic", nargs="?", choices=("work", "storage", "sandbox"))
+    if not host:
+        policy.add_argument("topic", nargs="?", choices=("work", "storage", "sandbox"))
     work = groups.add_parser("work")
     actions = work.add_subparsers(dest="action")
     actions.add_parser("new", help="create a detached task from HEAD").add_argument("slug")
     actions.add_parser("status", help="list tasks and deadlines").add_argument("--sizes", action="store_true")
     actions.add_parser("scratch", help="print this task's scratch directory")
-    for action in ("claude-create", "claude-remove"):
-        actions.add_parser(action, help="Claude Code hook")
+    if not host:
+        for action in ("claude-create", "claude-remove"):
+            actions.add_parser(action, help="Claude Code hook")
     for action, help_text in (
         ("finish", "release a clean checkout after preserving its commits"),
         ("reviewed", "dismiss a review reminder without deleting any branch"),
@@ -520,12 +539,18 @@ def arguments():
         ("handoff", "extend once for 72 hours"),
         ("run", "run a command in the task under a shared lease"),
     ):
+        if host and action == "reviewed":
+            continue
+        if host and action == "finish":
+            help_text = "preview release of a task and preserve it"
         sub = actions.add_parser(action, help=help_text)
         sub.add_argument("id")
         if action == "run":
             sub.add_argument("command", nargs=argparse.REMAINDER)
-    actions.add_parser("sweep", help="expire idle tasks").add_argument("--dry-run", action="store_true")
-    actions.add_parser("admit", help="dirty launcher check").add_argument("project", type=Path)
+    sweep = actions.add_parser("sweep", help="preview idle tasks" if host else "expire idle tasks")
+    sweep.add_argument("--dry-run", action="store_true")
+    if not host:
+        actions.add_parser("admit", help="dirty launcher check").add_argument("project", type=Path)
     return parser.parse_args()
 
 
@@ -547,6 +572,10 @@ def main():
             return  # Separate CI/service account.
         raise Refused("only the Scrubs developer account owns workspaces")
     manager = Workspaces(Path(user.pw_dir), config["reportOnly"])
+    return run_work(args, manager)
+
+
+def run_work(args, manager):
     action = args.action
     with manager.transaction():
         if action in (None, "status"):
