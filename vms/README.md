@@ -210,9 +210,9 @@ Legacy checkouts, unrelated scratch and system generations are never
 automatically adopted. See the [Wayforge audit and design](docs/agent-workspaces.md)
 for the evidence and remaining ideas.
 
-The Wayforge shim sets `scrubs.workspaces.reportOnly = true;` for its initial
-rollout. Other developer guests enforce the policy unless their shim opts
-into preview. Preview warns on unmanaged admission and preserves managed
+The Wayforge and TFR shims set `scrubs.workspaces.reportOnly = true;` for
+their initial rollout. Other developer guests enforce the policy unless
+their shim opts into preview. Preview warns on unmanaged admission and preserves managed
 tasks during sweeps, explicit finish and Claude removal. Deadlines still
 advance. Review `scrubs work sweep --dry-run` before turning off preview,
 since the first live sweep can collect tasks that expired during preview.

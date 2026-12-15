@@ -3,6 +3,12 @@ set shell := ["zsh", "-cu"]
 default:
     @just --list
 
+scrubs-host-install:
+    /usr/bin/python3 -I -B vms/workspaces/host.py install
+
+scrubs-host-report:
+    /usr/bin/python3 -I -B vms/workspaces/host.py report
+
 fmt:
     dprint fmt
     taplo fmt $(rg --files --hidden -g '*.toml' -g '!.git' | rg -v '^(home/\.config/nvim/|\.zed/)')
