@@ -1,7 +1,7 @@
 [tools]
 "github:terror/just-lsp" = "0.13.1"
 "github:nushell/nushell" = "0.117.0"
-delta = "0.23.0"
+delta = "0.24.0"
 dprint = "0.67.1"
 just = "1.59.0"
 ripgrep = "16.0.0"
