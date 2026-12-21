@@ -1,6 +1,9 @@
 # Local Node commands
 
-The Nushell configuration requires Nu 0.116 or newer. It finds the closest
+The local Node integration requires Nu 0.116 or newer. On macOS, use Nu 0.118
+or newer so the mise hook preserves values like `007` when reading CSV.
+
+The shell finds the closest
 `node_modules/.bin` by walking upward from the current working directory. This
 works in a package directory, its `src` directory, and a monorepo. Exactly one
 bin directory is selected; missing commands do not fall through to another
